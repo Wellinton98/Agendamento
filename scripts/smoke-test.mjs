@@ -88,6 +88,18 @@ assert(logout.ok, 'Logout falhou.');
 const afterLogout = await request('/api/owner/negocio', {}, freshCookie);
 assert(afterLogout.status === 401, 'A sessão continuou válida após logout.');
 
+for (let attempt = 0; attempt < 8; attempt++) {
+  await request('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ email: 'owner1@example.test', senha: 'senha-incorreta' }),
+  });
+}
+const rateLimitedLogin = await request('/api/auth/login', {
+  method: 'POST',
+  body: JSON.stringify({ email: 'owner1@example.test', senha: 'senha-incorreta' }),
+});
+assert(rateLimitedLogin.status === 429, 'O limite de tentativas de login não foi aplicado.');
+
 for (let i = 3; i <= 10; i++) await register(i);
 const overLimit = await request('/api/auth/register', {
   method: 'POST',
