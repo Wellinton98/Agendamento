@@ -41,7 +41,7 @@ export default function App() {
     api.getDefaultSlug().then(async (res) => {
       if (!active) return;
       setDefaultSlug(res.slug);
-      const pathname = window.location.pathname.replace(/^\\/+|\\/+$/g, '');
+      const pathname = window.location.pathname.replace(/^\/+|\/+$/g, '');
       if (pathname && !['agenda', 'servicos', 'profissionais', 'configuracoes', 'login'].includes(pathname)) {
         setRoute({ mode: 'public', tab: 'agenda', publicSlug: pathname });
         return;
