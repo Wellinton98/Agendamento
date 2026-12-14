@@ -92,7 +92,9 @@ O workflow do GitHub Actions executa a verificação TypeScript, o build de prod
 
 ## Banco de dados
 
-O banco SQLite é inicializado automaticamente pelo servidor. Os dados são armazenados na pasta `data/`. Os arquivos do banco e seus journals SQLite são ignorados pelo Git. Em produção, configure armazenamento persistente para o arquivo SQLite e mantenha backups testados; não use o filesystem efêmero do servidor como armazenamento definitivo.
+O banco SQLite é inicializado automaticamente pelo servidor. Por padrão, os dados são armazenados em `data/agendafacil.db`. Defina `DATABASE_PATH` com o caminho absoluto do arquivo para usar um disco persistente (por exemplo, `/var/data/agendafacil.db` no Render, após montar um Persistent Disk). O diretório é criado automaticamente. Os arquivos do banco e seus journals SQLite são ignorados pelo Git. Em produção, configure armazenamento persistente e mantenha backups testados; não use o filesystem efêmero do servidor como armazenamento definitivo.
+
+O servidor utiliza `PORT` quando fornecida pela plataforma (fallback local: `3000`). As rotas de cadastro e login possuem limitação básica de tentativas por endereço IP, em memória por instância: 15 cadastros e 10 logins a cada 15 minutos. Essa proteção é adequada como camada inicial para uma instância, mas deve ser substituída por um limitador compartilhado/persistente antes de escalar horizontalmente.
 
 ## Autor
 
