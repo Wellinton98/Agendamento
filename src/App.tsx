@@ -6,17 +6,19 @@ import { ServicesManagerView } from './components/ServicesManagerView.tsx';
 import { ProfessionalsManagerView } from './components/ProfessionalsManagerView.tsx';
 import { BusinessSettingsView } from './components/BusinessSettingsView.tsx';
 import { PublicBookingView } from './components/PublicBookingView.tsx';
+import { AuthView } from './components/AuthView.tsx';
 
 type OwnerTab = 'agenda' | 'servicos' | 'profissionais' | 'configuracoes';
 
 interface RouteState {
-  mode: 'owner' | 'public';
+  mode: 'owner' | 'public' | 'auth';
   tab: OwnerTab;
   publicSlug: string;
 }
 
 function parseLocation(defaultSlug: string): RouteState {
   const pathname = window.location.pathname.replace(/^\/+|\/+$/g, '');
+  if (pathname === 'login') return { mode: 'auth', tab: 'agenda', publicSlug: defaultSlug };
   if (pathname && !['agenda', 'servicos', 'profissionais', 'configuracoes'].includes(pathname)) {
     return { mode: 'public', tab: 'agenda', publicSlug: pathname };
   }
@@ -28,6 +30,7 @@ function parseLocation(defaultSlug: string): RouteState {
 
 export default function App() {
   const [defaultSlug, setDefaultSlug] = useState('barbearia-do-joao');
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [route, setRoute] = useState<RouteState>(() => parseLocation('barbearia-do-joao'));
   const [toast, setToast] = useState<{ id: number; msg: string; type: 'success' | 'error' } | null>(
     null
@@ -35,15 +38,37 @@ export default function App() {
   const [newBookingTrigger, setNewBookingTrigger] = useState(0);
 
   useEffect(() => {
-    api
-      .getDefaultSlug()
-      .then((res) => {
-        setDefaultSlug(res.slug);
-        setRoute(parseLocation(res.slug));
-      })
-      .catch(() => {
-        // fallback to default
-      });
+    let active = true;
+    api.getDefaultSlug().then(async (res) => {
+      if (!active) return;
+      setDefaultSlug(res.slug);
+      const pathname = window.location.pathname.replace(/^\/+|\/+$/g, '');
+      let signedIn = false;
+      try {
+        await api.getCurrentUser();
+        signedIn = true;
+        if (active) setIsAuthenticated(true);
+      } catch {
+        if (active) setIsAuthenticated(false);
+      }
+      if (!active) return;
+      if (pathname && !['agenda', 'servicos', 'profissionais', 'configuracoes', 'login'].includes(pathname)) {
+        setRoute({ mode: 'public', tab: 'agenda', publicSlug: pathname });
+        return;
+      }
+      if (pathname === 'login' || !signedIn) {
+        setRoute({ mode: 'auth', tab: 'agenda', publicSlug: res.slug });
+        return;
+      }
+      const business = await api.getOwnerNegocio();
+      if (active) {
+        setDefaultSlug(business.negocio.slug);
+        setRoute(parseLocation(business.negocio.slug));
+      }
+    }).catch(() => {
+      if (active) setRoute({ mode: 'auth', tab: 'agenda', publicSlug: 'barbearia-do-joao' });
+    });
+    return () => { active = false; };
   }, []);
 
   useEffect(() => {
@@ -61,6 +86,11 @@ export default function App() {
   }, []);
 
   const navigateOwner = (tab: OwnerTab) => {
+    if (!isAuthenticated) {
+      window.history.pushState({}, '', '/login');
+      setRoute({ mode: 'auth', tab: 'agenda', publicSlug: defaultSlug });
+      return;
+    }
     const nextPath = tab === 'agenda' ? '/' : `/${tab}`;
     window.history.pushState({}, '', nextPath);
     setRoute({ mode: 'owner', tab, publicSlug: defaultSlug });
@@ -69,6 +99,14 @@ export default function App() {
   const navigatePublic = (slug: string) => {
     window.history.pushState({}, '', `/${slug}`);
     setRoute({ mode: 'public', tab: 'agenda', publicSlug: slug });
+  };
+
+  const completeAuthentication = async () => {
+    const business = await api.getOwnerNegocio();
+    setDefaultSlug(business.negocio.slug);
+    setIsAuthenticated(true);
+    window.history.replaceState({}, '', '/');
+    setRoute({ mode: 'owner', tab: 'agenda', publicSlug: business.negocio.slug });
   };
 
   return (
@@ -140,7 +178,7 @@ export default function App() {
                 Página Pública
               </button>
             </nav>
-          ) : (
+          ) : route.mode === 'public' ? (
             <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
               <a
                 href="#servicos"
@@ -168,11 +206,12 @@ export default function App() {
                 Painel do Dono
               </button>
             </nav>
-          )}
+          ) : null}
 
           {/* Zone 3: 1 primary action */}
           <div className="flex items-center shrink-0">
             {route.mode === 'owner' ? (
+              <>
               <button
                 type="button"
                 onClick={() => {
@@ -185,7 +224,20 @@ export default function App() {
               >
                 Novo Agendamento
               </button>
-            ) : (
+              <button
+                type="button"
+                onClick={async () => {
+                  await api.logout();
+                  setIsAuthenticated(false);
+                  window.history.replaceState({}, '', '/login');
+                  setRoute({ mode: 'auth', tab: 'agenda', publicSlug: defaultSlug });
+                }}
+                className="ml-2 px-3 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900"
+              >
+                Sair
+              </button>
+              </>
+            ) : route.mode === 'public' ? (
               <button
                 type="button"
                 onClick={() => navigateOwner('agenda')}
@@ -193,7 +245,7 @@ export default function App() {
               >
                 Painel do Dono
               </button>
-            )}
+            ) : null}
           </div>
         </div>
 
@@ -249,7 +301,9 @@ export default function App() {
 
       {/* Main Content */}
       <main className="flex-1">
-        {route.mode === 'public' ? (
+        {route.mode === 'auth' ? (
+          <AuthView onAuthenticated={() => { void completeAuthentication(); }} />
+        ) : route.mode === 'public' ? (
           <PublicBookingView
             slug={route.publicSlug}
             onNavigateOwner={() => navigateOwner('agenda')}

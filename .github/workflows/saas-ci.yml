@@ -1,0 +1,61 @@
+name: CI - SaaS multi-barbearias
+
+on:
+  push:
+    branches:
+      - feature/saas-10-barbearias
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.14.0
+
+      - name: Install dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: TypeScript check
+        run: npm run lint
+
+      - name: Production build
+        run: npm run build
+
+      - name: Start production server
+        env:
+          NODE_ENV: production
+          PORT: 3000
+        run: |
+          npm start > server.log 2>&1 &
+          echo $! > server.pid
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:3000/api/public/default-slug > /dev/null; then
+              echo "Server is ready"
+              exit 0
+            fi
+            sleep 2
+          done
+          cat server.log
+          exit 1
+
+      - name: Authentication and tenant isolation integration tests
+        env:
+          NODE_ENV: production
+          PORT: 3000
+          BASE_URL: http://127.0.0.1:3000
+        run: node scripts/smoke-test.mjs
+
+      - name: Stop server
+        if: always()
+        run: |
+          if [ -f server.pid ]; then kill "$(cat server.pid)" || true; fi

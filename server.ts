@@ -11,6 +11,14 @@ import {
   minutesToTime,
   timeToMinutes,
 } from './src/server/availability.ts';
+import {
+  createSession,
+  getSessionUser,
+  hashPassword,
+  verifyPassword,
+  revokeSession,
+  type AuthenticatedUser,
+} from './src/server/auth.ts';
 import type {
   Agendamento,
   AppointmentStatus,
@@ -22,8 +30,78 @@ import type {
 
 initDatabase();
 
+const SESSION_COOKIE = 'agenda_session';
+const MAX_BUSINESSES = 10;
+
+interface AuthRequest extends express.Request {
+  authUser?: AuthenticatedUser;
+}
+
+function readCookie(req: express.Request, name: string): string | null {
+  const cookieHeader = req.headers.cookie || '';
+  const item = cookieHeader.split(';').map((part) => part.trim()).find((part) => part.startsWith(name + '='));
+  return item ? decodeURIComponent(item.slice(name.length + 1)) : null;
+}
+
+function setSessionCookie(res: express.Response, token: string): void {
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800${secure}`);
+}
+
+function clearSessionCookie(res: express.Response): void {
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secure}`);
+}
+
+const requireAuth: express.RequestHandler = (req, res, next) => {
+  const token = readCookie(req, SESSION_COOKIE);
+  if (!token) return res.status(401).json({ error: 'Faça login para acessar esta área.' });
+  const user = getSessionUser(token);
+  if (!user) {
+    clearSessionCookie(res);
+    return res.status(401).json({ error: 'Sessão expirada. Faça login novamente.' });
+  }
+  (req as AuthRequest).authUser = user;
+  next();
+};
+
 const app = express();
-app.use(express.json());
+app.set('trust proxy', 1);
+app.use(express.json({ limit: '32kb' }));
+
+type RateLimitEntry = { count: number; resetAt: number };
+const rateLimitBuckets = new Map<string, RateLimitEntry>();
+let rateLimitOperations = 0;
+
+function createRateLimiter(scope: string, limit: number, windowMs: number): express.RequestHandler {
+  return (req, res, next) => {
+    const now = Date.now();
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const key = `${scope}:${clientIp}`;
+    let entry = rateLimitBuckets.get(key);
+    if (!entry || entry.resetAt <= now) {
+      entry = { count: 0, resetAt: now + windowMs };
+      rateLimitBuckets.set(key, entry);
+    }
+    entry.count += 1;
+    rateLimitOperations += 1;
+    if (rateLimitOperations % 256 === 0) {
+      for (const [bucketKey, bucket] of rateLimitBuckets) {
+        if (bucket.resetAt <= now) rateLimitBuckets.delete(bucketKey);
+      }
+    }
+    res.setHeader('RateLimit-Limit', String(limit));
+    res.setHeader('RateLimit-Remaining', String(Math.max(0, limit - entry.count)));
+    if (entry.count > limit) {
+      res.setHeader('Retry-After', String(Math.ceil((entry.resetAt - now) / 1000)));
+      return res.status(429).json({ error: 'Muitas tentativas. Aguarde antes de tentar novamente.' });
+    }
+    next();
+  };
+}
+
+const authRegisterLimiter = createRateLimiter('register', 15, 15 * 60 * 1000);
+const authLoginLimiter = createRateLimiter('login', 10, 15 * 60 * 1000);
 
 class HttpError extends Error {
   status: number;
@@ -38,6 +116,14 @@ function getDefaultBusiness(): Negocio {
   if (!row) {
     throw new HttpError(404, 'Nenhum negócio cadastrado.');
   }
+  return row;
+}
+
+function getAuthenticatedBusiness(req: express.Request): Negocio {
+  const user = (req as AuthRequest).authUser;
+  if (!user) throw new HttpError(401, 'Autenticação necessária.');
+  const row = db.prepare('SELECT * FROM negocio WHERE id = ?').get(user.negocio_id) as Negocio | undefined;
+  if (!row) throw new HttpError(404, 'Estabelecimento da conta não encontrado.');
   return row;
 }
 
@@ -58,6 +144,85 @@ function sanitizeSlug(raw: string): string {
     .replace(/[^a-z0-9-]+/g, '-')
     .replace(/^-+|-+$/g, '');
 }
+
+// ---------------------------------------------------------------------------
+// AUTHENTICATION (one account per business)
+// ---------------------------------------------------------------------------
+
+app.post('/api/auth/register', authRegisterLimiter, (req, res, next) => {
+  try {
+    const { negocio_nome, nome, email, senha, telefone = '', endereco = '' } = req.body ?? {};
+    const businessName = String(negocio_nome || '').trim();
+    const ownerName = String(nome || '').trim();
+    const normalizedEmail = String(email || '').trim().toLowerCase();
+    const password = String(senha || '');
+    if (businessName.length < 2 || ownerName.length < 2 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      throw new HttpError(400, 'Informe o nome do estabelecimento, seu nome e um e-mail válido.');
+    }
+    if (password.length < 10 || password.length > 128) {
+      throw new HttpError(400, 'A senha deve ter entre 10 e 128 caracteres.');
+    }
+    const count = (db.prepare("SELECT COUNT(DISTINCT negocio_id) as total FROM usuario WHERE role = 'owner'").get() as { total: number }).total;
+    if (count >= MAX_BUSINESSES) throw new HttpError(409, 'O limite inicial de 10 estabelecimentos foi atingido.');
+    if (db.prepare('SELECT id FROM usuario WHERE email = ?').get(normalizedEmail)) {
+      throw new HttpError(409, 'Este e-mail já possui uma conta.');
+    }
+    const slugBase = sanitizeSlug(businessName).slice(0, 45) || 'barbearia';
+    let slug = slugBase;
+    let suffix = 2;
+    while (db.prepare('SELECT id FROM negocio WHERE slug = ?').get(slug)) {
+      slug = `${slugBase}-${suffix++}`;
+    }
+    const registerTx = db.transaction(() => {
+      const business = db.prepare(
+        'INSERT INTO negocio (nome, telefone, endereco, slug) VALUES (?, ?, ?, ?)'
+      ).run(businessName, String(telefone).trim(), String(endereco).trim(), slug);
+      const user = db.prepare(
+        'INSERT INTO usuario (negocio_id, nome, email, senha_hash, role) VALUES (?, ?, ?, ?, \'owner\')'
+      ).run(Number(business.lastInsertRowid), ownerName, normalizedEmail, hashPassword(password));
+      return { businessId: Number(business.lastInsertRowid), userId: Number(user.lastInsertRowid) };
+    });
+    const created = registerTx();
+    const session = createSession(created.userId);
+    setSessionCookie(res, session.token);
+    res.status(201).json({
+      user: { id: created.userId, negocio_id: created.businessId, nome: ownerName, email: normalizedEmail, role: 'owner' },
+      negocio: db.prepare('SELECT id, nome, slug FROM negocio WHERE id = ?').get(created.businessId),
+    });
+  } catch (err) { next(err); }
+});
+
+app.post('/api/auth/login', authLoginLimiter, (req, res, next) => {
+  try {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const password = String(req.body?.senha || '');
+    const user = db.prepare(
+      'SELECT id, negocio_id, nome, email, role, senha_hash FROM usuario WHERE email = ? AND ativo = 1'
+    ).get(email) as (AuthenticatedUser & { senha_hash: string }) | undefined;
+    
+    if (!user || !verifyPassword(password, user.senha_hash)) {
+      throw new HttpError(401, 'E-mail ou senha incorretos.');
+    }
+    const session = createSession(user.id);
+    setSessionCookie(res, session.token);
+    const { senha_hash: _passwordHash, ...safeUser } = user;
+    res.json({ user: safeUser });
+  } catch (err) { next(err); }
+});
+
+app.get('/api/auth/me', (req, res) => {
+  const token = readCookie(req, SESSION_COOKIE);
+  const user = token ? getSessionUser(token) : null;
+  if (!user) return res.status(401).json({ error: 'Não autenticado.' });
+  res.json({ user });
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  const token = readCookie(req, SESSION_COOKIE);
+  if (token) revokeSession(token);
+  clearSessionCookie(res);
+  res.json({ success: true });
+});
 
 // ---------------------------------------------------------------------------
 // PUBLIC ROUTES (Página Pública de Agendamento /:slug)
@@ -280,12 +445,14 @@ app.post('/api/public/:slug/agendamentos', (req, res, next) => {
 });
 
 // ---------------------------------------------------------------------------
+app.use('/api/owner', requireAuth);
+
 // OWNER ROUTES (Painel do Dono)
 // ---------------------------------------------------------------------------
 
 app.get('/api/owner/overview', (req, res, next) => {
   try {
-    const negocio = getDefaultBusiness();
+    const negocio = getAuthenticatedBusiness(req);
     const today = req.query.hoje ? String(req.query.hoje) : formatDateYYYYMMDD(new Date());
 
     const dayStart = `${today}T00:00`;
@@ -335,9 +502,9 @@ app.get('/api/owner/overview', (req, res, next) => {
   }
 });
 
-app.get('/api/owner/negocio', (_req, res, next) => {
+app.get('/api/owner/negocio', (req, res, next) => {
   try {
-    res.json({ negocio: getDefaultBusiness() });
+    res.json({ negocio: getAuthenticatedBusiness(req) });
   } catch (err) {
     next(err);
   }
@@ -345,7 +512,7 @@ app.get('/api/owner/negocio', (_req, res, next) => {
 
 app.put('/api/owner/negocio', (req, res, next) => {
   try {
-    const current = getDefaultBusiness();
+    const current = getAuthenticatedBusiness(req);
     const { nome, telefone, endereco, slug, passo_min, lembrete_canal } = req.body ?? {};
     const cleanNome = String(nome || '').trim();
     const cleanTel = String(telefone || '').trim();
@@ -373,16 +540,16 @@ app.put('/api/owner/negocio', (req, res, next) => {
        WHERE id = ?`
     ).run(cleanNome, cleanTel, cleanEnd, cleanSlug, passo, canal, current.id);
 
-    res.json({ negocio: getDefaultBusiness() });
+    res.json({ negocio: getAuthenticatedBusiness(req) });
   } catch (err) {
     next(err);
   }
 });
 
 // Services CRUD
-app.get('/api/owner/servicos', (_req, res, next) => {
+app.get('/api/owner/servicos', (req, res, next) => {
   try {
-    const negocio = getDefaultBusiness();
+    const negocio = getAuthenticatedBusiness(req);
     const servicos = db
       .prepare('SELECT * FROM servico WHERE negocio_id = ? ORDER BY ativo DESC, nome ASC')
       .all(negocio.id) as Servico[];
@@ -394,7 +561,7 @@ app.get('/api/owner/servicos', (_req, res, next) => {
 
 app.post('/api/owner/servicos', (req, res, next) => {
   try {
-    const negocio = getDefaultBusiness();
+    const negocio = getAuthenticatedBusiness(req);
     const { nome, duracao_min, preco } = req.body ?? {};
     const cleanNome = String(nome || '').trim();
     const duracao = Number(duracao_min);
@@ -416,7 +583,7 @@ app.post('/api/owner/servicos', (req, res, next) => {
 
 app.put('/api/owner/servicos/:id', (req, res, next) => {
   try {
-    const negocio = getDefaultBusiness();
+    const negocio = getAuthenticatedBusiness(req);
     const id = Number(req.params.id);
     const existing = db
       .prepare('SELECT * FROM servico WHERE id = ? AND negocio_id = ?')
@@ -449,7 +616,7 @@ app.put('/api/owner/servicos/:id', (req, res, next) => {
 
 app.delete('/api/owner/servicos/:id', (req, res, next) => {
   try {
-    const negocio = getDefaultBusiness();
+    const negocio = getAuthenticatedBusiness(req);
     const id = Number(req.params.id);
     const linked = db.prepare('SELECT COUNT(*) as c FROM agendamento WHERE servico_id = ?').get(id) as {
       c: number;
@@ -467,9 +634,9 @@ app.delete('/api/owner/servicos/:id', (req, res, next) => {
 });
 
 // Professionals & Work Hours CRUD
-app.get('/api/owner/profissionais', (_req, res, next) => {
+app.get('/api/owner/profissionais', (req, res, next) => {
   try {
-    const negocio = getDefaultBusiness();
+    const negocio = getAuthenticatedBusiness(req);
     const profs = db
       .prepare('SELECT * FROM profissional WHERE negocio_id = ? ORDER BY ativo DESC, id ASC')
       .all(negocio.id) as Profissional[];
@@ -489,7 +656,7 @@ app.get('/api/owner/profissionais', (_req, res, next) => {
 
 app.post('/api/owner/profissionais', (req, res, next) => {
   try {
-    const negocio = getDefaultBusiness();
+    const negocio = getAuthenticatedBusiness(req);
     const { nome, especialidade = '', foto_url = null } = req.body ?? {};
     const cleanNome = String(nome || '').trim();
     if (cleanNome.length < 2) {
@@ -526,7 +693,7 @@ app.post('/api/owner/profissionais', (req, res, next) => {
 
 app.put('/api/owner/profissionais/:id', (req, res, next) => {
   try {
-    const negocio = getDefaultBusiness();
+    const negocio = getAuthenticatedBusiness(req);
     const id = Number(req.params.id);
     const existing = db
       .prepare('SELECT * FROM profissional WHERE id = ? AND negocio_id = ?')
@@ -558,7 +725,7 @@ app.put('/api/owner/profissionais/:id', (req, res, next) => {
 
 app.put('/api/owner/profissionais/:id/horarios', (req, res, next) => {
   try {
-    const negocio = getDefaultBusiness();
+    const negocio = getAuthenticatedBusiness(req);
     const profId = Number(req.params.id);
     const existing = db
       .prepare('SELECT * FROM profissional WHERE id = ? AND negocio_id = ?')
@@ -603,7 +770,7 @@ app.put('/api/owner/profissionais/:id/horarios', (req, res, next) => {
 // Appointments management (Day / Week view, Status, Reschedule, Reminder)
 app.get('/api/owner/agendamentos', (req, res, next) => {
   try {
-    const negocio = getDefaultBusiness();
+    const negocio = getAuthenticatedBusiness(req);
     const dataInicio = String(req.query.dataInicio || formatDateYYYYMMDD(new Date()));
     const dataFim = String(req.query.dataFim || dataInicio);
     const profissionalId = req.query.profissionalId ? Number(req.query.profissionalId) : null;
@@ -640,7 +807,7 @@ app.get('/api/owner/agendamentos', (req, res, next) => {
 
 app.patch('/api/owner/agendamentos/:id/status', (req, res, next) => {
   try {
-    const negocio = getDefaultBusiness();
+    const negocio = getAuthenticatedBusiness(req);
     const id = Number(req.params.id);
     const { status } = req.body ?? {};
     if (!['confirmado', 'cancelado', 'concluido', 'faltou'].includes(String(status))) {
@@ -696,7 +863,7 @@ app.patch('/api/owner/agendamentos/:id/status', (req, res, next) => {
 
 app.patch('/api/owner/agendamentos/:id/remarcar', (req, res, next) => {
   try {
-    const negocio = getDefaultBusiness();
+    const negocio = getAuthenticatedBusiness(req);
     const id = Number(req.params.id);
     const { data, hora_inicio, profissional_id } = req.body ?? {};
 
@@ -776,7 +943,7 @@ app.patch('/api/owner/agendamentos/:id/remarcar', (req, res, next) => {
 
 app.post('/api/owner/agendamentos/:id/lembrete', (req, res, next) => {
   try {
-    const negocio = getDefaultBusiness();
+    const negocio = getAuthenticatedBusiness(req);
     const id = Number(req.params.id);
     const { canal, mensagem } = req.body ?? {};
     const targetCanal: 'whatsapp' | 'email' = canal === 'email' ? 'email' : 'whatsapp';
@@ -826,9 +993,9 @@ app.post('/api/owner/agendamentos/:id/lembrete', (req, res, next) => {
   }
 });
 
-app.get('/api/owner/lembretes', (_req, res, next) => {
+app.get('/api/owner/lembretes', (req, res, next) => {
   try {
-    const negocio = getDefaultBusiness();
+    const negocio = getAuthenticatedBusiness(req);
     const logs = db
       .prepare(
         `SELECT l.*, a.cliente_nome, a.inicio
@@ -856,7 +1023,7 @@ app.use((err: unknown, _req: express.Request, res: express.Response, _next: expr
 });
 
 async function startServer() {
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       server: { middlewareMode: true },

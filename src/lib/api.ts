@@ -38,6 +38,22 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
 export const api = {
   getDefaultSlug: () => request<{ slug: string }>('/api/public/default-slug'),
 
+  getCurrentUser: () => request<{ user: { id: number; negocio_id: number; nome: string; email: string; role: 'owner' | 'staff' } }>('/api/auth/me'),
+
+  login: (email: string, senha: string) =>
+    request<{ user: { id: number; negocio_id: number; nome: string; email: string; role: 'owner' | 'staff' } }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, senha }),
+    }),
+
+  registerBusiness: (payload: { negocio_nome: string; nome: string; email: string; senha: string; telefone?: string; endereco?: string }) =>
+    request<{ user: { id: number; negocio_id: number; nome: string; email: string; role: 'owner' | 'staff' }; negocio: { id: number; nome: string; slug: string } }>('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  logout: () => request<{ success: boolean }>('/api/auth/logout', { method: 'POST' }),
+
   getPublicBusiness: (slug: string) =>
     request<PublicBusinessPayload>(`/api/public/${encodeURIComponent(slug)}`),
 
