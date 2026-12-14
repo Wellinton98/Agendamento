@@ -2,12 +2,16 @@ import Database from 'better-sqlite3';
 import path from 'node:path';
 import fs from 'node:fs';
 
-const dataDir = path.resolve(process.cwd(), 'data');
+const defaultDataDir = path.resolve(process.cwd(), 'data');
+const configuredDatabasePath = process.env.DATABASE_PATH?.trim();
+const dbPath = configuredDatabasePath
+  ? path.resolve(configuredDatabasePath)
+  : path.join(defaultDataDir, 'agendafacil.db');
+const dataDir = path.dirname(dbPath);
+
 if (!fs.existsSync(dataDir)) {
   fs.mkdirSync(dataDir, { recursive: true });
 }
-
-const dbPath = path.join(dataDir, 'agendafacil.db');
 export const db = new Database(dbPath);
 
 db.pragma('journal_mode = WAL');
