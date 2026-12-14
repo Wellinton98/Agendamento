@@ -410,12 +410,14 @@ app.post('/api/public/:slug/agendamentos', (req, res, next) => {
 });
 
 // ---------------------------------------------------------------------------
-app.use('/api/owner', requireAuth);\n\n// OWNER ROUTES (Painel do Dono)
+app.use('/api/owner', requireAuth);
+
+// OWNER ROUTES (Painel do Dono)
 // ---------------------------------------------------------------------------
 
 app.get('/api/owner/overview', (req, res, next) => {
   try {
-    const negocio = getDefaultBusiness();
+    const negocio = getAuthenticatedBusiness(req);
     const today = req.query.hoje ? String(req.query.hoje) : formatDateYYYYMMDD(new Date());
 
     const dayStart = `${today}T00:00`;
@@ -465,9 +467,9 @@ app.get('/api/owner/overview', (req, res, next) => {
   }
 });
 
-app.get('/api/owner/negocio', (_req, res, next) => {
+app.get('/api/owner/negocio', (req, res, next) => {
   try {
-    res.json({ negocio: getDefaultBusiness() });
+    res.json({ negocio: getAuthenticatedBusiness(req) });
   } catch (err) {
     next(err);
   }
@@ -475,7 +477,7 @@ app.get('/api/owner/negocio', (_req, res, next) => {
 
 app.put('/api/owner/negocio', (req, res, next) => {
   try {
-    const current = getDefaultBusiness();
+    const current = getAuthenticatedBusiness(req);
     const { nome, telefone, endereco, slug, passo_min, lembrete_canal } = req.body ?? {};
     const cleanNome = String(nome || '').trim();
     const cleanTel = String(telefone || '').trim();
@@ -503,16 +505,16 @@ app.put('/api/owner/negocio', (req, res, next) => {
        WHERE id = ?`
     ).run(cleanNome, cleanTel, cleanEnd, cleanSlug, passo, canal, current.id);
 
-    res.json({ negocio: getDefaultBusiness() });
+    res.json({ negocio: getAuthenticatedBusiness(req) });
   } catch (err) {
     next(err);
   }
 });
 
 // Services CRUD
-app.get('/api/owner/servicos', (_req, res, next) => {
+app.get('/api/owner/servicos', (req, res, next) => {
   try {
-    const negocio = getDefaultBusiness();
+    const negocio = getAuthenticatedBusiness(req);
     const servicos = db
       .prepare('SELECT * FROM servico WHERE negocio_id = ? ORDER BY ativo DESC, nome ASC')
       .all(negocio.id) as Servico[];
@@ -524,7 +526,7 @@ app.get('/api/owner/servicos', (_req, res, next) => {
 
 app.post('/api/owner/servicos', (req, res, next) => {
   try {
-    const negocio = getDefaultBusiness();
+    const negocio = getAuthenticatedBusiness(req);
     const { nome, duracao_min, preco } = req.body ?? {};
     const cleanNome = String(nome || '').trim();
     const duracao = Number(duracao_min);
@@ -546,7 +548,7 @@ app.post('/api/owner/servicos', (req, res, next) => {
 
 app.put('/api/owner/servicos/:id', (req, res, next) => {
   try {
-    const negocio = getDefaultBusiness();
+    const negocio = getAuthenticatedBusiness(req);
     const id = Number(req.params.id);
     const existing = db
       .prepare('SELECT * FROM servico WHERE id = ? AND negocio_id = ?')
@@ -579,7 +581,7 @@ app.put('/api/owner/servicos/:id', (req, res, next) => {
 
 app.delete('/api/owner/servicos/:id', (req, res, next) => {
   try {
-    const negocio = getDefaultBusiness();
+    const negocio = getAuthenticatedBusiness(req);
     const id = Number(req.params.id);
     const linked = db.prepare('SELECT COUNT(*) as c FROM agendamento WHERE servico_id = ?').get(id) as {
       c: number;
@@ -597,9 +599,9 @@ app.delete('/api/owner/servicos/:id', (req, res, next) => {
 });
 
 // Professionals & Work Hours CRUD
-app.get('/api/owner/profissionais', (_req, res, next) => {
+app.get('/api/owner/profissionais', (req, res, next) => {
   try {
-    const negocio = getDefaultBusiness();
+    const negocio = getAuthenticatedBusiness(req);
     const profs = db
       .prepare('SELECT * FROM profissional WHERE negocio_id = ? ORDER BY ativo DESC, id ASC')
       .all(negocio.id) as Profissional[];
@@ -619,7 +621,7 @@ app.get('/api/owner/profissionais', (_req, res, next) => {
 
 app.post('/api/owner/profissionais', (req, res, next) => {
   try {
-    const negocio = getDefaultBusiness();
+    const negocio = getAuthenticatedBusiness(req);
     const { nome, especialidade = '', foto_url = null } = req.body ?? {};
     const cleanNome = String(nome || '').trim();
     if (cleanNome.length < 2) {
@@ -656,7 +658,7 @@ app.post('/api/owner/profissionais', (req, res, next) => {
 
 app.put('/api/owner/profissionais/:id', (req, res, next) => {
   try {
-    const negocio = getDefaultBusiness();
+    const negocio = getAuthenticatedBusiness(req);
     const id = Number(req.params.id);
     const existing = db
       .prepare('SELECT * FROM profissional WHERE id = ? AND negocio_id = ?')
@@ -688,7 +690,7 @@ app.put('/api/owner/profissionais/:id', (req, res, next) => {
 
 app.put('/api/owner/profissionais/:id/horarios', (req, res, next) => {
   try {
-    const negocio = getDefaultBusiness();
+    const negocio = getAuthenticatedBusiness(req);
     const profId = Number(req.params.id);
     const existing = db
       .prepare('SELECT * FROM profissional WHERE id = ? AND negocio_id = ?')
@@ -733,7 +735,7 @@ app.put('/api/owner/profissionais/:id/horarios', (req, res, next) => {
 // Appointments management (Day / Week view, Status, Reschedule, Reminder)
 app.get('/api/owner/agendamentos', (req, res, next) => {
   try {
-    const negocio = getDefaultBusiness();
+    const negocio = getAuthenticatedBusiness(req);
     const dataInicio = String(req.query.dataInicio || formatDateYYYYMMDD(new Date()));
     const dataFim = String(req.query.dataFim || dataInicio);
     const profissionalId = req.query.profissionalId ? Number(req.query.profissionalId) : null;
@@ -770,7 +772,7 @@ app.get('/api/owner/agendamentos', (req, res, next) => {
 
 app.patch('/api/owner/agendamentos/:id/status', (req, res, next) => {
   try {
-    const negocio = getDefaultBusiness();
+    const negocio = getAuthenticatedBusiness(req);
     const id = Number(req.params.id);
     const { status } = req.body ?? {};
     if (!['confirmado', 'cancelado', 'concluido', 'faltou'].includes(String(status))) {
@@ -826,7 +828,7 @@ app.patch('/api/owner/agendamentos/:id/status', (req, res, next) => {
 
 app.patch('/api/owner/agendamentos/:id/remarcar', (req, res, next) => {
   try {
-    const negocio = getDefaultBusiness();
+    const negocio = getAuthenticatedBusiness(req);
     const id = Number(req.params.id);
     const { data, hora_inicio, profissional_id } = req.body ?? {};
 
@@ -906,7 +908,7 @@ app.patch('/api/owner/agendamentos/:id/remarcar', (req, res, next) => {
 
 app.post('/api/owner/agendamentos/:id/lembrete', (req, res, next) => {
   try {
-    const negocio = getDefaultBusiness();
+    const negocio = getAuthenticatedBusiness(req);
     const id = Number(req.params.id);
     const { canal, mensagem } = req.body ?? {};
     const targetCanal: 'whatsapp' | 'email' = canal === 'email' ? 'email' : 'whatsapp';
@@ -956,9 +958,9 @@ app.post('/api/owner/agendamentos/:id/lembrete', (req, res, next) => {
   }
 });
 
-app.get('/api/owner/lembretes', (_req, res, next) => {
+app.get('/api/owner/lembretes', (req, res, next) => {
   try {
-    const negocio = getDefaultBusiness();
+    const negocio = getAuthenticatedBusiness(req);
     const logs = db
       .prepare(
         `SELECT l.*, a.cliente_nome, a.inicio
