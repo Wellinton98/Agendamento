@@ -30,6 +30,7 @@ function parseLocation(defaultSlug: string): RouteState {
 
 export default function App() {
   const [defaultSlug, setDefaultSlug] = useState('barbearia-do-joao');
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [route, setRoute] = useState<RouteState>(() => parseLocation('barbearia-do-joao'));
   const [toast, setToast] = useState<{ id: number; msg: string; type: 'success' | 'error' } | null>(
     null
@@ -42,23 +43,27 @@ export default function App() {
       if (!active) return;
       setDefaultSlug(res.slug);
       const pathname = window.location.pathname.replace(/^\/+|\/+$/g, '');
+      let signedIn = false;
+      try {
+        await api.getCurrentUser();
+        signedIn = true;
+        if (active) setIsAuthenticated(true);
+      } catch {
+        if (active) setIsAuthenticated(false);
+      }
+      if (!active) return;
       if (pathname && !['agenda', 'servicos', 'profissionais', 'configuracoes', 'login'].includes(pathname)) {
         setRoute({ mode: 'public', tab: 'agenda', publicSlug: pathname });
         return;
       }
-      if (pathname === 'login') {
+      if (pathname === 'login' || !signedIn) {
         setRoute({ mode: 'auth', tab: 'agenda', publicSlug: res.slug });
         return;
       }
-      try {
-        await api.getCurrentUser();
-        const business = await api.getOwnerNegocio();
-        if (active) {
-          setDefaultSlug(business.negocio.slug);
-          setRoute(parseLocation(business.negocio.slug));
-        }
-      } catch {
-        if (active) setRoute({ mode: 'auth', tab: 'agenda', publicSlug: res.slug });
+      const business = await api.getOwnerNegocio();
+      if (active) {
+        setDefaultSlug(business.negocio.slug);
+        setRoute(parseLocation(business.negocio.slug));
       }
     }).catch(() => {
       if (active) setRoute({ mode: 'auth', tab: 'agenda', publicSlug: 'barbearia-do-joao' });
@@ -81,6 +86,11 @@ export default function App() {
   }, []);
 
   const navigateOwner = (tab: OwnerTab) => {
+    if (!isAuthenticated) {
+      window.history.pushState({}, '', '/login');
+      setRoute({ mode: 'auth', tab: 'agenda', publicSlug: defaultSlug });
+      return;
+    }
     const nextPath = tab === 'agenda' ? '/' : `/${tab}`;
     window.history.pushState({}, '', nextPath);
     setRoute({ mode: 'owner', tab, publicSlug: defaultSlug });
@@ -94,6 +104,7 @@ export default function App() {
   const completeAuthentication = async () => {
     const business = await api.getOwnerNegocio();
     setDefaultSlug(business.negocio.slug);
+    setIsAuthenticated(true);
     window.history.replaceState({}, '', '/');
     setRoute({ mode: 'owner', tab: 'agenda', publicSlug: business.negocio.slug });
   };
@@ -216,6 +227,7 @@ export default function App() {
                 type="button"
                 onClick={async () => {
                   await api.logout();
+                  setIsAuthenticated(false);
                   window.history.replaceState({}, '', '/login');
                   setRoute({ mode: 'auth', tab: 'agenda', publicSlug: defaultSlug });
                 }}
