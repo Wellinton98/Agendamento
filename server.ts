@@ -127,7 +127,7 @@ app.post('/api/auth/register', (req, res, next) => {
     if (password.length < 10 || password.length > 128) {
       throw new HttpError(400, 'A senha deve ter entre 10 e 128 caracteres.');
     }
-    const count = (db.prepare('SELECT COUNT(*) as total FROM negocio').get() as { total: number }).total;
+    const count = (db.prepare("SELECT COUNT(DISTINCT negocio_id) as total FROM usuario WHERE role = 'owner'").get() as { total: number }).total;
     if (count >= MAX_BUSINESSES) throw new HttpError(409, 'O limite inicial de 10 estabelecimentos foi atingido.');
     if (db.prepare('SELECT id FROM usuario WHERE email = ?').get(normalizedEmail)) {
       throw new HttpError(409, 'Este e-mail já possui uma conta.');
