@@ -156,7 +156,7 @@ export default function App() {
                 Página Pública
               </button>
             </nav>
-          ) : (
+          ) : route.mode === 'public' ? (
             <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
               <a
                 href="#servicos"
@@ -184,7 +184,7 @@ export default function App() {
                 Painel do Dono
               </button>
             </nav>
-          )}
+          ) : null}
 
           {/* Zone 3: 1 primary action */}
           <div className="flex items-center shrink-0">
@@ -201,7 +201,7 @@ export default function App() {
               >
                 Novo Agendamento
               </button>
-            ) : (
+            ) : route.mode === 'public' ? (
               <button
                 type="button"
                 onClick={() => navigateOwner('agenda')}
@@ -209,7 +209,7 @@ export default function App() {
               >
                 Painel do Dono
               </button>
-            )}
+            ) : null}
           </div>
         </div>
 
