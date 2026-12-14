@@ -34,6 +34,7 @@ jobs:
       - name: Start production server
         env:
           NODE_ENV: production
+          PORT: 3000
         run: |
           npm start > server.log 2>&1 &
           echo $! > server.pid
@@ -50,6 +51,7 @@ jobs:
       - name: Authentication and tenant isolation integration tests
         env:
           NODE_ENV: production
+          PORT: 3000
           BASE_URL: http://127.0.0.1:3000
         run: node scripts/smoke-test.mjs
 
