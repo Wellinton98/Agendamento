@@ -265,7 +265,9 @@ export default function App() {
 
       {/* Main Content */}
       <main className="flex-1">
-        {route.mode === 'auth' ? (\n          <AuthView onAuthenticated={() => { window.history.replaceState({}, '', '/'); setRoute({ mode: 'owner', tab: 'agenda', publicSlug: defaultSlug }); }} />\n        ) : route.mode === 'public' ? (
+        {route.mode === 'auth' ? (
+          <AuthView onAuthenticated={() => { window.history.replaceState({}, '', '/'); setRoute({ mode: 'owner', tab: 'agenda', publicSlug: defaultSlug }); }} />
+        ) : route.mode === 'public' ? (
           <PublicBookingView
             slug={route.publicSlug}
             onNavigateOwner={() => navigateOwner('agenda')}
