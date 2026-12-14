@@ -52,7 +52,11 @@ export default function App() {
       }
       try {
         await api.getCurrentUser();
-        if (active) setRoute(parseLocation(res.slug));
+        const business = await api.getOwnerNegocio();
+        if (active) {
+          setDefaultSlug(business.negocio.slug);
+          setRoute(parseLocation(business.negocio.slug));
+        }
       } catch {
         if (active) setRoute({ mode: 'auth', tab: 'agenda', publicSlug: res.slug });
       }
@@ -85,6 +89,13 @@ export default function App() {
   const navigatePublic = (slug: string) => {
     window.history.pushState({}, '', `/${slug}`);
     setRoute({ mode: 'public', tab: 'agenda', publicSlug: slug });
+  };
+
+  const completeAuthentication = async () => {
+    const business = await api.getOwnerNegocio();
+    setDefaultSlug(business.negocio.slug);
+    window.history.replaceState({}, '', '/');
+    setRoute({ mode: 'owner', tab: 'agenda', publicSlug: business.negocio.slug });
   };
 
   return (
@@ -201,6 +212,17 @@ export default function App() {
               >
                 Novo Agendamento
               </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  await api.logout();
+                  window.history.replaceState({}, '', '/login');
+                  setRoute({ mode: 'auth', tab: 'agenda', publicSlug: defaultSlug });
+                }}
+                className="ml-2 px-3 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900"
+              >
+                Sair
+              </button>
             ) : route.mode === 'public' ? (
               <button
                 type="button"
@@ -266,7 +288,7 @@ export default function App() {
       {/* Main Content */}
       <main className="flex-1">
         {route.mode === 'auth' ? (
-          <AuthView onAuthenticated={() => { window.history.replaceState({}, '', '/'); setRoute({ mode: 'owner', tab: 'agenda', publicSlug: defaultSlug }); }} />
+          <AuthView onAuthenticated={() => { void completeAuthentication(); }} />
         ) : route.mode === 'public' ? (
           <PublicBookingView
             slug={route.publicSlug}
