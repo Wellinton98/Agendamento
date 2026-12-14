@@ -66,7 +66,41 @@ const requireAuth: express.RequestHandler = (req, res, next) => {
 };
 
 const app = express();
-app.use(express.json());
+app.set('trust proxy', 1);
+app.use(express.json({ limit: '32kb' }));
+
+type RateLimitEntry = { count: number; resetAt: number };
+const rateLimitBuckets = new Map<string, RateLimitEntry>();
+let rateLimitOperations = 0;
+
+function createRateLimiter(limit: number, windowMs: number): express.RequestHandler {
+  return (req, res, next) => {
+    const now = Date.now();
+    const key = req.ip || req.socket.remoteAddress || 'unknown';
+    let entry = rateLimitBuckets.get(key);
+    if (!entry || entry.resetAt <= now) {
+      entry = { count: 0, resetAt: now + windowMs };
+      rateLimitBuckets.set(key, entry);
+    }
+    entry.count += 1;
+    rateLimitOperations += 1;
+    if (rateLimitOperations % 256 === 0) {
+      for (const [bucketKey, bucket] of rateLimitBuckets) {
+        if (bucket.resetAt <= now) rateLimitBuckets.delete(bucketKey);
+      }
+    }
+    res.setHeader('RateLimit-Limit', String(limit));
+    res.setHeader('RateLimit-Remaining', String(Math.max(0, limit - entry.count)));
+    if (entry.count > limit) {
+      res.setHeader('Retry-After', String(Math.ceil((entry.resetAt - now) / 1000)));
+      return res.status(429).json({ error: 'Muitas tentativas. Aguarde antes de tentar novamente.' });
+    }
+    next();
+  };
+}
+
+const authRegisterLimiter = createRateLimiter(15, 15 * 60 * 1000);
+const authLoginLimiter = createRateLimiter(10, 15 * 60 * 1000);
 
 class HttpError extends Error {
   status: number;
@@ -114,7 +148,7 @@ function sanitizeSlug(raw: string): string {
 // AUTHENTICATION (one account per business)
 // ---------------------------------------------------------------------------
 
-app.post('/api/auth/register', (req, res, next) => {
+app.post('/api/auth/register', authRegisterLimiter, (req, res, next) => {
   try {
     const { negocio_nome, nome, email, senha, telefone = '', endereco = '' } = req.body ?? {};
     const businessName = String(negocio_nome || '').trim();
@@ -157,7 +191,7 @@ app.post('/api/auth/register', (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-app.post('/api/auth/login', (req, res, next) => {
+app.post('/api/auth/login', authLoginLimiter, (req, res, next) => {
   try {
     const email = String(req.body?.email || '').trim().toLowerCase();
     const password = String(req.body?.senha || '');
@@ -988,7 +1022,7 @@ app.use((err: unknown, _req: express.Request, res: express.Response, _next: expr
 });
 
 async function startServer() {
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       server: { middlewareMode: true },
