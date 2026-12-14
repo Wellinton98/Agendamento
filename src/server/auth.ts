@@ -54,9 +54,9 @@ export function getSessionUser(token: string): AuthenticatedUser | null {
     SELECT u.id, u.negocio_id, u.nome, u.email, u.role
     FROM sessao s
     JOIN usuario u ON u.id = s.usuario_id
-    WHERE s.token_hash = ? AND s.expira_em > datetime('now')
+    WHERE s.token_hash = ? AND s.expira_em > ?
       AND u.ativo = 1
-  `).get(hashToken(token)) as AuthenticatedUser | undefined;
+  `).get(hashToken(token), new Date().toISOString()) as AuthenticatedUser | undefined;
   return row ?? null;
 }
 
