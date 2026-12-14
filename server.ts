@@ -73,10 +73,11 @@ type RateLimitEntry = { count: number; resetAt: number };
 const rateLimitBuckets = new Map<string, RateLimitEntry>();
 let rateLimitOperations = 0;
 
-function createRateLimiter(limit: number, windowMs: number): express.RequestHandler {
+function createRateLimiter(scope: string, limit: number, windowMs: number): express.RequestHandler {
   return (req, res, next) => {
     const now = Date.now();
-    const key = req.ip || req.socket.remoteAddress || 'unknown';
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const key = `${scope}:${clientIp}`;
     let entry = rateLimitBuckets.get(key);
     if (!entry || entry.resetAt <= now) {
       entry = { count: 0, resetAt: now + windowMs };
@@ -99,8 +100,8 @@ function createRateLimiter(limit: number, windowMs: number): express.RequestHand
   };
 }
 
-const authRegisterLimiter = createRateLimiter(15, 15 * 60 * 1000);
-const authLoginLimiter = createRateLimiter(10, 15 * 60 * 1000);
+const authRegisterLimiter = createRateLimiter('register', 15, 15 * 60 * 1000);
+const authLoginLimiter = createRateLimiter('login', 10, 15 * 60 * 1000);
 
 class HttpError extends Error {
   status: number;
