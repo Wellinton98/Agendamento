@@ -10,9 +10,13 @@ Sistema web de agendamento online desenvolvido para barbearias. O projeto reúne
 - **Gerenciamento de serviços:** cadastro, edição e desativação de serviços, com duração e preço.
 - **Gerenciamento de profissionais:** cadastro de profissionais e configuração dos horários de trabalho.
 - **Configurações do estabelecimento:** edição dos dados e do endereço público (slug) da página de agendamento.
-- **Persistência local:** armazenamento dos dados em banco SQLite.
+- **Contas por estabelecimento:** cadastro e login próprios para cada barbearia.
+- **Isolamento administrativo:** as rotas do painel exigem sessão autenticada e consultam os dados vinculados à conta.
+- **Sessões:** cookies HttpOnly com expiração e logout.
+- **Capacidade inicial:** limite de cadastro configurado para 10 barbearias clientes.
+- **Persistência:** armazenamento em banco SQLite.
 
-> **Estado do projeto:** esta versão do repositório contém o fluxo de agendamento e o painel administrativo de um estabelecimento. A evolução para uma plataforma SaaS multiempresa, com contas e isolamento de dados por estabelecimento, deve ser considerada trabalho em desenvolvimento até que esteja implementada e validada nesta branch.
+ > **Estado do projeto:** esta branch contém a primeira implementação SaaS: cadastro, login, sessão e isolamento das rotas administrativas por estabelecimento. O limite de 10 contas é uma configuração inicial. A implantação em produção ainda depende de revisão operacional, configuração de persistência/backup e validação final.
 
 ## Tecnologias utilizadas
 
@@ -62,7 +66,11 @@ O projeto foi desenvolvido com apoio do **Google AI Studio**, ferramenta de inte
 
 5. Acesse no navegador o endereço local exibido no terminal.
 
-Na primeira inicialização, o sistema prepara o banco SQLite e insere dados demonstrativos quando o banco ainda não possui um estabelecimento cadastrado.
+Na primeira inicialização, o sistema prepara o banco SQLite e insere dados demonstrativos quando o banco ainda não possui um estabelecimento cadastrado. Abra `/login` para entrar ou criar a conta de uma barbearia. O cadastro exige senha com pelo menos 10 caracteres. Cada nova conta recebe um estabelecimento próprio e um endereço público exclusivo.
+
+## Testes automatizados
+
+O workflow do GitHub Actions executa a verificação TypeScript, o build de produção e testes de integração para cadastro, login, logout, autorização, isolamento entre duas barbearias e limite de 10 contas.
 
 ## Scripts disponíveis
 
@@ -84,7 +92,7 @@ Na primeira inicialização, o sistema prepara o banco SQLite e insere dados dem
 
 ## Banco de dados
 
-O banco SQLite é inicializado automaticamente pelo servidor. Os dados são armazenados localmente na pasta `data/`. Faça cópias de segurança periódicas do banco para evitar perda de informações.
+O banco SQLite é inicializado automaticamente pelo servidor. Os dados são armazenados na pasta `data/`. Os arquivos do banco e seus journals SQLite são ignorados pelo Git. Em produção, configure armazenamento persistente para o arquivo SQLite e mantenha backups testados; não use o filesystem efêmero do servidor como armazenamento definitivo.
 
 ## Autor
 
