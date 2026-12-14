@@ -1,0 +1,56 @@
+name: AgendaFacil CI
+
+on:
+  push:
+    branches:
+      - ci/testes-remotos-main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: TypeScript, build e inicializacao
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Baixar codigo
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.14.0
+          cache: npm
+
+      - name: Instalar dependencias
+        run: npm install --legacy-peer-deps
+
+      - name: Verificar TypeScript
+        run: npm run lint
+
+      - name: Gerar build de producao
+        run: npm run build
+
+      - name: Testar inicializacao e API publica
+        env:
+          NODE_ENV: production
+        run: |
+          npm start > /tmp/agendafacil-server.log 2>&1 &
+          SERVER_PID=$!
+          trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
+
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:3000/api/public/default-slug; then
+              echo
+              echo "Smoke test concluido: servidor iniciou e API publica respondeu."
+              exit 0
+            fi
+            sleep 2
+          done
+
+          echo "O servidor nao respondeu dentro do tempo esperado."
+          cat /tmp/agendafacil-server.log
+          exit 1
