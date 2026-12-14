@@ -6,17 +6,19 @@ import { ServicesManagerView } from './components/ServicesManagerView.tsx';
 import { ProfessionalsManagerView } from './components/ProfessionalsManagerView.tsx';
 import { BusinessSettingsView } from './components/BusinessSettingsView.tsx';
 import { PublicBookingView } from './components/PublicBookingView.tsx';
+import { AuthView } from './components/AuthView.tsx';
 
 type OwnerTab = 'agenda' | 'servicos' | 'profissionais' | 'configuracoes';
 
 interface RouteState {
-  mode: 'owner' | 'public';
+  mode: 'owner' | 'public' | 'auth';
   tab: OwnerTab;
   publicSlug: string;
 }
 
 function parseLocation(defaultSlug: string): RouteState {
   const pathname = window.location.pathname.replace(/^\/+|\/+$/g, '');
+  if (pathname === 'login') return { mode: 'auth', tab: 'agenda', publicSlug: defaultSlug };
   if (pathname && !['agenda', 'servicos', 'profissionais', 'configuracoes'].includes(pathname)) {
     return { mode: 'public', tab: 'agenda', publicSlug: pathname };
   }
@@ -35,15 +37,29 @@ export default function App() {
   const [newBookingTrigger, setNewBookingTrigger] = useState(0);
 
   useEffect(() => {
-    api
-      .getDefaultSlug()
-      .then((res) => {
-        setDefaultSlug(res.slug);
-        setRoute(parseLocation(res.slug));
-      })
-      .catch(() => {
-        // fallback to default
-      });
+    let active = true;
+    api.getDefaultSlug().then(async (res) => {
+      if (!active) return;
+      setDefaultSlug(res.slug);
+      const pathname = window.location.pathname.replace(/^\\/+|\\/+$/g, '');
+      if (pathname && !['agenda', 'servicos', 'profissionais', 'configuracoes', 'login'].includes(pathname)) {
+        setRoute({ mode: 'public', tab: 'agenda', publicSlug: pathname });
+        return;
+      }
+      if (pathname === 'login') {
+        setRoute({ mode: 'auth', tab: 'agenda', publicSlug: res.slug });
+        return;
+      }
+      try {
+        await api.getCurrentUser();
+        if (active) setRoute(parseLocation(res.slug));
+      } catch {
+        if (active) setRoute({ mode: 'auth', tab: 'agenda', publicSlug: res.slug });
+      }
+    }).catch(() => {
+      if (active) setRoute({ mode: 'auth', tab: 'agenda', publicSlug: 'barbearia-do-joao' });
+    });
+    return () => { active = false; };
   }, []);
 
   useEffect(() => {
