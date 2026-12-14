@@ -79,6 +79,28 @@ export function initDatabase() {
       enviado_em TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS usuario (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      negocio_id INTEGER NOT NULL REFERENCES negocio(id) ON DELETE CASCADE,
+      nome TEXT NOT NULL,
+      email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      senha_hash TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'owner' CHECK (role IN ('owner', 'staff')),
+      ativo INTEGER NOT NULL DEFAULT 1,
+      criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS sessao (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      usuario_id INTEGER NOT NULL REFERENCES usuario(id) ON DELETE CASCADE,
+      token_hash TEXT NOT NULL UNIQUE,
+      expira_em TEXT NOT NULL,
+      criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_usuario_negocio ON usuario(negocio_id, ativo);
+    CREATE INDEX IF NOT EXISTS idx_sessao_usuario ON sessao(usuario_id);
+    CREATE INDEX IF NOT EXISTS idx_sessao_expiracao ON sessao(expira_em);
     CREATE INDEX IF NOT EXISTS idx_servico_negocio ON servico(negocio_id, ativo);
     CREATE INDEX IF NOT EXISTS idx_profissional_negocio ON profissional(negocio_id, ativo);
     CREATE INDEX IF NOT EXISTS idx_horario_prof_dia ON horario_trabalho(profissional_id, dia_semana);
