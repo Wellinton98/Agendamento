@@ -211,6 +211,7 @@ export default function App() {
           {/* Zone 3: 1 primary action */}
           <div className="flex items-center shrink-0">
             {route.mode === 'owner' ? (
+              <>
               <button
                 type="button"
                 onClick={() => {
@@ -235,6 +236,7 @@ export default function App() {
               >
                 Sair
               </button>
+              </>
             ) : route.mode === 'public' ? (
               <button
                 type="button"
